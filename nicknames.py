@@ -31,20 +31,17 @@ def initialize():
                 guild_id INTEGER NOT NULL,
                 target_id INTEGER NOT NULL,
                 nick TEXT,
-                last_generated TEXT,
+                last_generated TEXT NOT NULL,
                 PRIMARY KEY (guild_id, target_id)
             );
         """)
-        columns = {r[1] for r in db.execute("PRAGMA table_info(nickname_original)")}
-        if "last_generated" not in columns:
-            db.execute("ALTER TABLE nickname_original ADD COLUMN last_generated TEXT")
 
 
 def saved_name(guild_id):
     with closing(database.connect()) as db:
         return db.execute("""
             SELECT nick, last_generated FROM nickname_original
-            WHERE guild_id=? AND target_id=?
+            WHERE guild_id=? AND target_id=? AND last_generated IS NOT NULL
         """, (guild_id, TARGET)).fetchone()
 
 
@@ -119,7 +116,7 @@ async def change(interaction, mask, last):
             original = current
             if saved is not None:
                 previous, generated = saved
-                if generated is None or current == generated:
+                if current == generated:
                     original = previous
                 else:
                     forget(guild.id)
@@ -142,7 +139,7 @@ async def change(interaction, mask, last):
         return "Nickname changed."
 
 
-async def restore(guild, legacy=False):
+async def restore(guild):
     async with lock(guild.id):
         saved = saved_name(guild.id)
         if saved is None:
@@ -153,10 +150,7 @@ async def restore(guild, legacy=False):
             if member.nick == original:
                 forget(guild.id)
                 return "Original nickname already in place."
-            if generated is None:
-                if not legacy:
-                    return "This save predates tracking. Use /restore legacy:True to apply the old nickname."
-            elif member.nick != generated:
+            if member.nick != generated:
                 forget(guild.id)
                 return "Kept the newer nickname."
             await member.edit(nick=original, reason="Weapart nickname restored")
@@ -184,10 +178,9 @@ def register(tree, guild):
         await interaction.edit_original_response(content=message, allowed_mentions=discord.AllowedMentions.none())
 
     @tree.command(name="restore", description="Restore your original server nickname.", guild=guild)
-    @app_commands.describe(legacy="Use an older save that has no recorded bot nickname.")
-    async def restore_command(interaction: discord.Interaction, legacy: bool = False):
+    async def restore_command(interaction: discord.Interaction):
         if interaction.user.id != TARGET:
             await interaction.response.send_message("Only Weeples can restore this nickname.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
-        await interaction.edit_original_response(content=await restore(interaction.guild, legacy))
+        await interaction.edit_original_response(content=await restore(interaction.guild))
