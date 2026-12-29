@@ -5,6 +5,7 @@ from discord import app_commands
 
 import config
 import generator
+import nicknames
 import preferences
 import seed_weapart
 import thumbnails
@@ -12,6 +13,9 @@ import thumbnails
 GUILD = discord.Object(id=config.GUILD_ID)
 client = discord.Client(intents=discord.Intents.default())
 tree = app_commands.CommandTree(client)
+
+
+nicknames.register(tree, GUILD)
 
 
 @client.event
@@ -31,8 +35,10 @@ async def ping(interaction: discord.Interaction):
 
 
 @tree.command(name="weapart", description="Roll a Weapart.", guild=GUILD)
-@app_commands.describe(amount="How many names to roll (1–50)")
-async def weapart(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 50] = 1):
+@app_commands.describe(amount="How many names to roll (1–50)",
+                       rename="Also roll a nickname for Weeples")
+async def weapart(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 50] = 1,
+                  rename: bool = False):
     mask = preferences.get_mask(interaction.user.id)
     try:
         selected = preferences.selection(mask)
@@ -50,7 +56,14 @@ async def weapart(interaction: discord.Interaction, amount: app_commands.Range[i
     embed.set_thumbnail(url=thumbnails.pick(*rolls[-1]))
     if not mask & preferences.BITS["lewd"]:
         embed.set_footer(text="SFW")
-    await interaction.response.send_message(embed=embed)
+    if not rename:
+        await interaction.response.send_message(embed=embed)
+        return
+
+    await interaction.response.defer(thinking=True)
+    result = await nicknames.change(interaction, mask, names[-1])
+    await interaction.edit_original_response(embed=embed)
+    await interaction.followup.send(result, ephemeral=True)
 
 
 @tree.command(name="pools", description="View or change your Weapart pools.", guild=GUILD)
@@ -70,5 +83,6 @@ async def pools(
 
 if __name__ == "__main__":
     seed_weapart.seed()
+    nicknames.initialize()
     generator.reload_cache()
     client.run(config.TOKEN)
