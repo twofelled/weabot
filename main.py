@@ -1,58 +1,74 @@
-import generator
+from typing import Literal
+
 import discord
-import os
 from discord import app_commands
 
-# Configuration
-TOKEN = os.environ["DISCORD_TOKEN"]
-GUILD = discord.Object(id=int(os.environ["DISCORD_GUILD_ID"]))
+import config
+import generator
+import preferences
+import seed_weapart
+import thumbnails
 
-# Peripheral initialization
-intents = discord.Intents.default()
-client = discord.Client(intents=intents)
+GUILD = discord.Object(id=config.GUILD_ID)
+client = discord.Client(intents=discord.Intents.default())
 tree = app_commands.CommandTree(client)
 
 
-# Event callbacks
-@client.event
-async def on_ready():
-    print("Weapart initialized successfully.")
-    print(f"Connected as {client.user}")
-    print(f"Client ID: {client.user.id}")
-
-
-@tree.command(name="ping", description="Check Weapart's connection.", guild=GUILD)
-async def ping(interaction: discord.Interaction):
-    latency = round(client.latency * 1000)
-    await interaction.response.send_message(f"Pong! {latency} ms")
-
-
-# Command Sync
 @client.event
 async def setup_hook():
     synced = await tree.sync(guild=GUILD)
-    print(f"[SYNC] {len(synced)} commands registered")
+    print(f"Synced {len(synced)} commands.")
 
-@tree.command(
-    name="weapart",
-    description="Generate random Weaparts.",
-    guild=GUILD
-)
-@app_commands.describe(
-    amount="Number of Weaparts to generate (1-50)."
-)
-async def weapart(
-    interaction: discord.Interaction,
-    amount: app_commands.Range[int, 1, 50] = 1
-):
-    names = generator.generate_multiple(amount)
+
+@client.event
+async def on_ready():
+    print(f"Connected as {client.user}")
+
+
+@tree.command(name="ping", description="Check gateway latency.", guild=GUILD)
+async def ping(interaction: discord.Interaction):
+    await interaction.response.send_message(f"Pong! {client.latency * 1000:.0f} ms")
+
+
+@tree.command(name="weapart", description="Roll a Weapart.", guild=GUILD)
+@app_commands.describe(amount="How many names to roll (1–50)")
+async def weapart(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 50] = 1):
+    mask = preferences.get_mask(interaction.user.id)
+    try:
+        selected = preferences.selection(mask)
+    except ValueError as error:
+        await interaction.response.send_message(str(error), ephemeral=True)
+        return
+
+    rolls = [generator.generate_parts(selected) for _ in range(amount)]
+    names = [pre + suf for pre, suf in rolls]
     embed = discord.Embed(
         title="Weapart Generator",
         description="\n".join(names),
-        color=0x023E8A
+        color=0x023E8A,
     )
-
+    embed.set_thumbnail(url=thumbnails.pick(*rolls[-1]))
+    if not mask & preferences.BITS["lewd"]:
+        embed.set_footer(text="SFW")
     await interaction.response.send_message(embed=embed)
 
-# Should be always at the end...
-client.run(TOKEN)
+
+@tree.command(name="pools", description="View or change your Weapart pools.", guild=GUILD)
+@app_commands.describe(toggle="Toggle one pool or reset all five.")
+async def pools(
+    interaction: discord.Interaction,
+    toggle: Literal["classic", "community", "meme", "limbus", "lewd", "reset"] = None,
+):
+    try:
+        user_id = interaction.user.id
+        mask = preferences.get_mask(user_id) if toggle is None else preferences.toggle(user_id, toggle)
+        message = "**Your Weapart pools**\n" + preferences.describe(mask)
+    except ValueError as error:
+        message = str(error)
+    await interaction.response.send_message(message, ephemeral=True)
+
+
+if __name__ == "__main__":
+    seed_weapart.seed()
+    generator.reload_cache()
+    client.run(config.TOKEN)

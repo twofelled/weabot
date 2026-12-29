@@ -1,66 +1,41 @@
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
-
-# Database location
-DB_PATH = Path(__file__).parent / "weapart.db"
+DB_PATH = Path(__file__).resolve().with_name("weapart.db")
 
 
 def connect():
-    connection = sqlite3.connect(DB_PATH)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-
-    return connection
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    return db
 
 
 def initialize():
-    db = connect()
-
-    try:
-        with db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS pools (
-                    id INTEGER PRIMARY KEY,
-                    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                    scale INTEGER NOT NULL CHECK(scale > 0),
-                    enabled INTEGER NOT NULL DEFAULT 1
-                        CHECK(enabled IN (0, 1))
-                )
-            """)
-
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS vocabulary (
-                    id INTEGER PRIMARY KEY,
-                    pool_id INTEGER NOT NULL,
-                    type TEXT NOT NULL
-                        CHECK(type IN ('prefix', 'suffix')),
-                    word TEXT NOT NULL
-                        CHECK(length(trim(word)) > 0),
-                    weight INTEGER NOT NULL
-                        CHECK(weight > 0),
-
-                    FOREIGN KEY(pool_id)
-                        REFERENCES pools(id),
-
-                    UNIQUE(pool_id, type, word)
-                )
-            """)
-
-            db.execute("""
-                CREATE UNIQUE INDEX IF NOT EXISTS
-                vocabulary_unique_word
-                ON vocabulary(
-                    pool_id,
-                    type,
-                    trim(word) COLLATE NOCASE
-                )
-            """)
-
-    finally:
-        db.close()
+    with closing(connect()) as db, db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS pools (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                scale INTEGER NOT NULL DEFAULT 1 CHECK(scale > 0),
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1))
+            );
+            CREATE TABLE IF NOT EXISTS vocabulary (
+                id INTEGER PRIMARY KEY,
+                pool_id INTEGER NOT NULL REFERENCES pools(id),
+                type TEXT NOT NULL CHECK(type IN ('prefix','suffix')),
+                word TEXT NOT NULL CHECK(length(trim(word)) > 0),
+                weight INTEGER NOT NULL CHECK(weight > 0)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS vocabulary_unique_word
+                ON vocabulary(pool_id, type, trim(word) COLLATE NOCASE);
+            CREATE TABLE IF NOT EXISTS user_pool_preferences (
+                user_id INTEGER PRIMARY KEY,
+                mask INTEGER NOT NULL CHECK(mask BETWEEN 1 AND 31)
+            );
+        """)
 
 
 if __name__ == "__main__":
     initialize()
-    print("[DB] Database initialized successfully.")
