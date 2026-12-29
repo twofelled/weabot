@@ -40,3 +40,12 @@ def generate():
 if __name__ == "__main__":
     for i in range(10):
         print(generate())
+
+
+def generate_multiple(amount=1):
+    results = []
+
+    for i in range(amount):
+        results.append(generate())
+
+    return results
